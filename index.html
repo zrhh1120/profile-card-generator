@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="自介条生成器：纯前端离线工具，编辑资料、实时预览、导出图片 / PDF / HTML / 数据。">
+<meta name="color-scheme" content="light">
+<title>自介条 · 自介条生成器</title>
+<!-- 基础结构与默认主题（卡片本身的主题样式都在这里，可被高级 CSS 覆盖） -->
+<link rel="stylesheet" href="css/style.css?v=3">
+<!-- 应用外壳样式：只影响编辑界面，不进入导出结果 -->
+<style id="app-css">
+  /* 卡片缩放容器：保证导出尺寸与真实像素一致（缩放只影响显示） */
+  #previewStage, #previewStage2 { position: relative; margin: 0 auto; }
+  #previewStage > .card-scale, #previewStage2 > .card-scale { transform-origin: 0 0; }
+  #previewStage .card-root, #previewStage2 .card-root { max-width: none; }
+
+  /* 预览区点击定位后的临时高亮（截图前会被移除，不影响导出） */
+  .card-tag.is-located { outline: 2px dashed rgba(108, 92, 231, .75); outline-offset: 1px; }
+  html.is-exporting .card-block,
+  html.is-exporting .card-tags,
+  html.is-exporting .card-item { outline: none !important; }
+
+  /* 编辑器标题栏（快捷设置一条） */
+  .title-bar {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(0, 1.5fr);
+    gap: 10px 16px;
+    align-items: end;
+    margin-bottom: 12px;
+  }
+  .title-bar__title .input { font-weight: 800; font-size: 15px; }
+  .quick-colors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    align-items: center;
+    font-size: 12px;
+    color: var(--ui-text-soft);
+  }
+  .quick-colors label { display: inline-flex; align-items: center; gap: 6px; }
+  @media (max-width: 720px) {
+    .title-bar { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* 数据区 / 操作区的补充样式 */
+  .mono { font-family: var(--ui-mono); }
+  .kbd {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 5px;
+    border: 1px solid var(--ui-line-strong);
+    border-bottom-width: 2px;
+    background: #fff;
+    font-family: var(--ui-mono);
+    font-size: 11.5px;
+    line-height: 18px;
+  }
+  .feature-list { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ui-text-soft); line-height: 1.7; }
+  .feature-list li { margin: 2px 0; }
+</style>
+</head>
+<body class="app">
+
+<!-- ============================ 顶栏 ============================ -->
+<header class="app-header">
+  <div class="app-brand">
+    <span class="app-logo" aria-hidden="true">自</span>
+    <h1 class="app-title" data-role="app-title">自介条</h1>
+    <span class="app-subtitle" aria-hidden="true">离线 · 零依赖</span>
+  </div>
+
+  <nav class="app-tabs" role="tablist" aria-label="功能分区">
+    <button class="app-tab" type="button" role="tab" data-tab="editor" aria-selected="true" aria-controls="panel-editor">
+      编辑器 <span class="app-tab__count" data-role="block-count" title="区块数量">0</span>
+    </button>
+    <button class="app-tab" type="button" role="tab" data-tab="preview" aria-selected="false" aria-controls="panel-preview">预览区</button>
+    <button class="app-tab" type="button" role="tab" data-tab="settings" aria-selected="false" aria-controls="panel-settings">设置区</button>
+    <button class="app-tab" type="button" role="tab" data-tab="operation" aria-selected="false" aria-controls="panel-operation">操作区</button>
+    <button class="app-tab" type="button" role="tab" data-tab="data" aria-selected="false" aria-controls="panel-data">数据区</button>
+  </nav>
+
+  <div class="app-status" data-role="status">
+    <span class="app-status__dot" aria-hidden="true"></span>
+    <span data-role="status-text">加载中…</span>
+  </div>
+</header>
+
+<main class="app-main">
+
+  <!-- ============================ 1. 编辑器 ============================ -->
+  <section class="panel" id="panel-editor" data-panel="editor" role="tabpanel" aria-label="编辑器">
+    <div class="panel-head">
+      <h2>编辑器</h2>
+      <p>左边编辑、右边实时预览；点预览里的区块可直接定位到这里。</p>
+      <span class="grow"></span>
+      <div class="row row--tight">
+        <button class="btn btn--small" type="button" data-action="undo" title="撤销（Ctrl+Z）">↶ 撤销</button>
+        <button class="btn btn--small" type="button" data-action="redo" title="重做（Ctrl+Y）">↷ 重做</button>
+      </div>
+    </div>
+
+    <div class="editor-layout">
+      <!-- 编辑列 -->
+      <div class="editor-pane" id="editorPane">
+        <div class="title-bar">
+          <div class="field title-bar__title">
+            <span>标题</span>
+            <input class="input" type="text" data-role="title-input" maxlength="60" placeholder="自介条" aria-label="自介条标题">
+          </div>
+          <div class="quick-colors">
+            <label title="区块背景（全局）">区块底色
+              <input class="input input--color" type="color" data-role="quick-block-bg" aria-label="区块背景色">
+            </label>
+            <label title="标签背景（全局）">标签底色
+              <input class="input input--color" type="color" data-role="quick-tag-bg" aria-label="标签背景色">
+            </label>
+            <label title="标签文字颜色（全局）">标签字色
+              <input class="input input--color" type="color" data-role="quick-tag-color" aria-label="标签文字颜色">
+            </label>
+            <span class="hint">更多样式见「设置区」</span>
+          </div>
+        </div>
+
+        <div class="panel-card preset-bar" id="presetBar">
+          <div class="side-head" style="margin-bottom:0">
+            <span>预制区（一键插入）</span>
+            <span class="hint">插入后内容可自由增删</span>
+          </div>
+          <div class="preset-list" data-role="presets"></div>
+          <hr class="divider" style="margin:2px 0 0">
+          <div class="side-head" style="margin-bottom:0"><span>区块类型（插入空白区块）</span></div>
+          <div class="type-grid" data-role="types"></div>
+        </div>
+
+        <div style="height:12px"></div>
+        <div class="side-head" style="margin:0 2px 8px">
+          <span>区块列表</span>
+          <span class="hint">每块都能上移 / 下移 / 显隐 / 复制 / 删除</span>
+        </div>
+        <div class="block-list" data-role="block-list"></div>
+      </div>
+
+      <!-- 预览列（同样属于编辑器 Tab，桌面端并排显示） -->
+      <aside class="preview-pane" aria-label="实时预览">
+        <div class="side-head">
+          <span>实时预览</span>
+          <span class="hint" data-role="preview-size">—</span>
+        </div>
+        <div class="preview-panel" id="previewHost">
+          <div class="preview-stage" id="previewStage" aria-label="自介条预览"></div>
+          <p class="preview-empty" data-role="preview-empty" hidden>
+            还没有内容 · 用上方「预制区」一键插入，或选「区块类型」从空白开始
+          </p>
+        </div>
+        <p class="hint" style="margin:8px 2px 0">点击预览里的区块 / 标签，会定位到左侧对应的编辑卡片。</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============================ 2. 预览区 ============================ -->
+  <section class="panel" id="panel-preview" data-panel="preview" role="tabpanel" aria-label="预览区" hidden>
+    <div class="panel-head">
+      <h2>预览区</h2>
+      <p>这里就是导出的样子：干净的所见即所得，没有任何编辑按钮。</p>
+      <span class="grow"></span>
+      <button class="btn btn--small" type="button" data-action="go-editor">← 回到编辑器</button>
+    </div>
+    <div class="preview-toolbar">
+      <span data-role="preview-meta">—</span>
+      <span class="grow"></span>
+      <button class="btn btn--small" type="button" data-action="zoom-out" title="缩小">－</button>
+      <span class="zoom-label" data-role="zoom-label2">100%</span>
+      <button class="btn btn--small" type="button" data-action="zoom-in" title="放大">＋</button>
+      <button class="btn btn--small" type="button" data-action="zoom-fit">适应宽度</button>
+      <button class="btn btn--small" type="button" data-action="zoom-100">100%</button>
+      <button class="btn btn--small" type="button" data-action="new-tab-preview" title="在新窗口打开纯卡片画面">新窗口查看</button>
+    </div>
+    <div class="preview-panel" id="previewPane">
+      <div class="preview-stage" id="previewStage2" aria-label="自介条预览"></div>
+      <p class="preview-empty" data-role="preview-empty-2" hidden>
+        还没有内容 · 回到编辑器添加预制区或区块类型
+      </p>
+    </div>
+  </section>
+
+  <!-- ============================ 3. 设置区 ============================ -->
+  <section class="panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-label="设置区" hidden>
+    <div class="panel-head">
+      <h2>设置区</h2>
+      <p>简单修改直接改表单；复杂样式写高级 CSS（最后注入，优先级最高）。</p>
+    </div>
+
+    <div class="settings-grid" id="settingsPane">
+      <!-- 左侧：简单设置 -->
+      <div class="panel-card">
+        <form class="settings-form" data-role="settings-form" onsubmit="return false">
+          <div class="form-section">
+            <h3>基本</h3>
+            <div class="form-row">
+              <label class="field-label" for="set-title">标题文字</label>
+              <div><input class="input" id="set-title" type="text" data-role="doc-title" maxlength="60" placeholder="自介条"></div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-titleVisible">显示标题</label>
+              <div class="field--inline">
+                <label class="checkbox"><input id="set-titleVisible" type="checkbox" data-setting="titleVisible"> 在卡片顶部显示标题</label>
+                <select class="select select--sm" data-setting="titleAlign" aria-label="标题对齐" style="width:auto">
+                  <option value="left">左对齐</option>
+                  <option value="center">居中</option>
+                  <option value="right">右对齐</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3>尺寸与排版</h3>
+            <div class="form-row">
+              <label class="field-label" for="set-width">默认宽度</label>
+              <div class="slider-row">
+                <input id="set-width" type="range" min="240" max="900" step="10" data-setting="width">
+                <output data-out="width">460</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-font">字体</label>
+              <select class="select" id="set-font" data-setting="fontFamily"></select>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-fontSize">基础字号</label>
+              <div class="slider-row">
+                <input id="set-fontSize" type="range" min="10" max="30" step="1" data-setting="fontSize">
+                <output data-out="fontSize">15</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-textColor">文字颜色</label>
+              <input class="input input--color" id="set-textColor" type="color" data-setting="textColor">
+            </div>
+            <div class="form-row">
+              <label class="field-label">对齐方式</label>
+              <div class="segmented" role="group" aria-label="内容对齐方式" data-role="align-seg">
+                <button type="button" data-align="left" aria-pressed="true">左对齐</button>
+                <button type="button" data-align="center" aria-pressed="false">居中</button>
+                <button type="button" data-align="right" aria-pressed="false">右对齐</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-padding">内边距</label>
+              <div class="slider-row">
+                <input id="set-padding" type="range" min="0" max="64" step="1" data-setting="padding">
+                <output data-out="padding">22</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-radius">卡片圆角</label>
+              <div class="slider-row">
+                <input id="set-radius" type="range" min="0" max="60" step="1" data-setting="radius">
+                <output data-out="radius">16</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-blockGap">区块间距</label>
+              <div class="slider-row">
+                <input id="set-blockGap" type="range" min="0" max="48" step="1" data-setting="blockGap">
+                <output data-out="blockGap">14</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-blockRadius">区块圆角</label>
+              <div class="slider-row">
+                <input id="set-blockRadius" type="range" min="0" max="40" step="1" data-setting="blockRadius">
+                <output data-out="blockRadius">10</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-tagGap">标签间距</label>
+              <div class="slider-row">
+                <input id="set-tagGap" type="range" min="0" max="24" step="1" data-setting="tagGap">
+                <output data-out="tagGap">8</output>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3>背景</h3>
+            <div class="form-row">
+              <label class="field-label" for="set-bgType">背景类型</label>
+              <select class="select" id="set-bgType" data-setting="bgType">
+                <option value="solid">纯色</option>
+                <option value="gradient">渐变</option>
+                <option value="image">图片</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-bgColor">背景颜色</label>
+              <input class="input input--color" id="set-bgColor" type="color" data-setting="bgColor">
+            </div>
+            <div class="form-row" data-role="bg-color2-row">
+              <label class="field-label" for="set-bgColor2">渐变色 2</label>
+              <input class="input input--color" id="set-bgColor2" type="color" data-setting="bgColor2">
+            </div>
+            <div class="form-row" data-role="bg-angle-row">
+              <label class="field-label" for="set-bgAngle">渐变角度</label>
+              <div class="slider-row">
+                <input id="set-bgAngle" type="range" min="0" max="360" step="5" data-setting="bgAngle">
+                <output data-out="bgAngle">150°</output>
+              </div>
+            </div>
+            <div class="form-row" data-role="bg-image-row" hidden>
+              <label class="field-label">背景图片</label>
+              <div class="stack stack--tight">
+                <div class="image-drop" data-role="bg-image-drop" tabindex="0" role="button">
+                  <strong>点击或拖入图片</strong>
+                  <span class="hint">会以整张卡片为底图铺满</span>
+                </div>
+                <div class="row row--tight">
+                  <button class="btn btn--small" type="button" data-role="bg-pick">选择图片</button>
+                  <button class="btn btn--small btn--danger" type="button" data-role="bg-image-clear">清除背景图</button>
+                  <select class="select select--sm" data-setting="bgFit" aria-label="背景图填充方式" style="width:auto">
+                    <option value="cover">铺满裁切</option>
+                    <option value="contain">完整显示</option>
+                    <option value="auto">原始大小</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3>区块与标签</h3>
+            <div class="form-row">
+              <label class="field-label" for="set-blockBg">区块背景</label>
+              <input class="input" id="set-blockBg" type="text" data-setting="blockBg" placeholder="rgba(255,255,255,.78)">
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-blockBorder">区块描边</label>
+              <input class="input" id="set-blockBorder" type="text" data-setting="blockBorder" placeholder="rgba(255,255,255,.9)">
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-tagBg">标签背景</label>
+              <input class="input" id="set-tagBg" type="text" data-setting="tagBg" placeholder="#efe9ff">
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-tagTextColor">标签文字</label>
+              <input class="input input--color" id="set-tagTextColor" type="color" data-setting="tagTextColor">
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-tagRadius">标签圆角</label>
+              <div class="slider-row">
+                <input id="set-tagRadius" type="range" min="0" max="24" step="1" data-setting="tagRadius">
+                <output data-out="tagRadius">8</output>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="set-tagPadding">标签内边距</label>
+              <input class="input" id="set-tagPadding" type="text" data-setting="tagPadding" placeholder="4px 10px">
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3>其他</h3>
+            <div class="row row--tight">
+              <button class="btn btn--small" type="button" data-action="restore-settings">恢复默认设置</button>
+              <button class="btn btn--small" type="button" data-action="backup-json">先导出备份（JSON）</button>
+              <button class="btn btn--small btn--danger" type="button" data-action="reset-all">重置所有数据</button>
+            </div>
+            <p class="hint">「重置所有数据」需二次确认；建议先导出备份。</p>
+          </div>
+        </form>
+      </div>
+
+      <!-- 右侧：高级 CSS -->
+      <div class="panel-card">
+        <div class="side-head" style="margin-bottom:10px">
+          <span>高级 CSS（用户样式）</span>
+          <span class="status" data-role="css-status">语法正常</span>
+        </div>
+        <div class="code-editor">
+          <div class="code-editor__bar">
+            <span class="mono">user.css</span>
+            <div class="row">
+              <span class="status" data-role="css-lines">0 行</span>
+              <button class="btn btn--small btn--ghost" type="button" data-action="css-sample">插入示例</button>
+              <button class="btn btn--small btn--ghost" type="button" data-action="css-lint">检查语法</button>
+            </div>
+          </div>
+          <div class="code-editor__area" style="min-height:260px">
+            <div class="code-editor__gutter" data-role="user-css-gutter">1</div>
+            <div class="code-editor__scroll" data-role="user-css-scroll" style="height:260px">
+              <div class="code-editor__highlight" data-role="user-css-highlight" aria-hidden="true"></div>
+              <textarea class="code-editor__input" data-role="user-css-input" spellcheck="false" autocapitalize="off"
+                        autocorrect="off" wrap="off" aria-label="高级 CSS 编辑器"
+                        placeholder="/* 在这里写你想覆盖的样式，最后注入、优先级最高 */"></textarea>
+            </div>
+          </div>
+          <div class="code-editor__foot">
+            <span class="msg" data-role="css-msg">用户 CSS 已生效（最后注入，优先级最高）。</span>
+            <button class="btn btn--small btn--ghost" type="button" data-action="css-copy">复制</button>
+            <button class="btn btn--small btn--ghost" type="button" data-action="css-clear">清空</button>
+          </div>
+        </div>
+        <div class="css-guide" style="margin-top:12px">
+          <p class="hint">常用选择器与变量（也可点编辑器里区块的「复制选择器」精确到某一块）：</p>
+          <table>
+            <tbody>
+              <tr><td><code>.card-root</code></td><td>整张卡片</td></tr>
+              <tr><td><code>.card-title</code></td><td>标题</td></tr>
+              <tr><td><code>.card-block</code></td><td>所有区块</td></tr>
+              <tr><td><code>[data-kind="tags"]</code></td><td>某一类区块（tags / list / text / image / imageTags / imageList）</td></tr>
+              <tr><td><code>[data-block-id="blk-…"]</code></td><td>指定区块</td></tr>
+              <tr><td><code>.card-tag</code> / <code>.card-item</code></td><td>标签 / 条目</td></tr>
+              <tr><td><code>--width</code> <code>--accent</code> <code>--font-size</code></td><td>常用变量别名（同 --card-*）</td></tr>
+            </tbody>
+          </table>
+          <p class="hint">语法有误时只会提示，不会影响页面运行；你的 CSS 保存在数据里，导出项目时会一并带走。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ 4. 操作区 ============================ -->
+  <section class="panel" id="panel-operation" data-panel="operation" role="tabpanel" aria-label="操作区" hidden>
+    <div class="panel-head">
+      <h2>操作区</h2>
+      <p>导出图片与 PDF 一律以预览区为准；导出前会显示加载提示。</p>
+      <span class="grow"></span>
+      <span class="hint" data-role="preview-meta">—</span>
+    </div>
+
+    <div class="action-grid" id="operationPane">
+      <div class="action-card">
+        <div class="action-card__head"><h3>导出图片</h3><span class="badge">PNG</span></div>
+        <div class="opt-grid">
+          <div class="opt-item">
+            <span class="field-label">清晰度</span>
+            <select class="select" data-role="png-scale" aria-label="图片倍数">
+              <option value="1">1x（原尺寸）</option>
+              <option value="2" selected>2x 高清</option>
+              <option value="3">3x 超清</option>
+            </select>
+          </div>
+          <div class="opt-item">
+            <span class="field-label">背景</span>
+            <label class="checkbox"><input type="checkbox" data-role="png-transparent"> 透明背景</label>
+          </div>
+        </div>
+        <button class="btn btn--primary" type="button" data-action="export-png">导出 PNG</button>
+      </div>
+
+      <div class="action-card">
+        <div class="action-card__head"><h3>导出 PDF</h3><span class="badge">一页</span></div>
+        <p class="hint">按预览区实际尺寸输出一页，不切版、不留多余白边。</p>
+        <button class="btn btn--primary" type="button" data-action="export-pdf">导出 PDF</button>
+      </div>
+
+      <div class="action-card">
+        <div class="action-card__head"><h3>导出 HTML</h3><span class="badge">离线可开</span></div>
+        <ul class="feature-list">
+          <li><b>单文件版</b>：CSS 与图片全部内联进一个 .html，双击即可在任意电脑打开。</li>
+          <li><b>多文件版</b>：ZIP 含 index.html、css/、js/、images/，结构清晰便于二次修改。</li>
+        </ul>
+        <div class="row row--tight">
+          <button class="btn" type="button" data-action="export-html-single">单文件 HTML</button>
+          <button class="btn" type="button" data-action="export-html-folder">多文件 ZIP</button>
+        </div>
+      </div>
+
+      <div class="action-card">
+        <div class="action-card__head"><h3>数据与备份</h3><span class="badge">可再编辑</span></div>
+        <ul class="feature-list">
+          <li><b>导出数据 ZIP</b>：完整项目文件 + data.json，之后可原样导入继续编辑。</li>
+          <li><b>导出 JSON</b>：只要这份数据，轻量、方便分享。</li>
+        </ul>
+        <div class="row row--tight">
+          <button class="btn" type="button" data-action="export-project-zip">导出数据 ZIP</button>
+          <button class="btn" type="button" data-action="export-json">导出 JSON</button>
+        </div>
+      </div>
+
+      <div class="action-card span-2">
+        <div class="action-card__head"><h3>保存与导入</h3></div>
+        <p class="hint">编辑内容会自动保存在当前浏览器（localStorage），换浏览器或清缓存后需要用这里的手动保存 / 导入。</p>
+        <div class="row row--tight">
+          <button class="btn btn--primary" type="button" data-action="save-now" title="快捷键 Ctrl+S">保存到浏览器</button>
+          <button class="btn" type="button" data-action="load-saved">读取浏览器存档</button>
+          <button class="btn" type="button" data-action="import">导入 JSON / 项目 ZIP</button>
+          <input type="file" accept=".json,.zip,application/json,application/zip" data-role="import-input" class="visually-hidden" aria-label="选择要导入的文件">
+        </div>
+        <div class="image-drop" data-role="import-drop" title="也可以把文件拖到这里">
+          <strong>把之前导出的 JSON 或项目 ZIP 拖到这里</strong>
+          <span class="hint">或点上面「导入」按钮选择文件</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ 5. 数据区 ============================ -->
+  <section class="panel" id="panel-data" data-panel="data" role="tabpanel" aria-label="数据区" hidden>
+    <div class="panel-head">
+      <h2>数据区</h2>
+      <p>这里是当前的全部数据（区块 + 全局设置 + 用户 CSS），可查看、复制、手改后应用。</p>
+    </div>
+    <div class="panel-card" id="dataPane">
+      <div class="row" style="margin-bottom:10px">
+        <div class="data-summary" data-role="data-summary"></div>
+        <span class="grow"></span>
+        <button class="btn btn--small" type="button" data-action="data-refresh">刷新</button>
+        <button class="btn btn--small" type="button" data-action="data-copy">复制</button>
+        <button class="btn btn--small" type="button" data-action="data-download">下载 JSON</button>
+        <button class="btn btn--small btn--primary" type="button" data-action="data-apply">应用修改</button>
+      </div>
+      <textarea class="textarea data-area" data-role="data-area" spellcheck="false" wrap="off" aria-label="数据 JSON"></textarea>
+      <p class="hint" style="margin-top:8px">提示：直接编辑后点「应用修改」会用这里的内容替换当前数据；格式不对会给出提示且不会改动现有数据。</p>
+    </div>
+  </section>
+
+</main>
+
+<!-- 加载遮罩 -->
+<div class="overlay" id="busyOverlay" aria-hidden="true">
+  <div class="overlay__box" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <strong data-role="busy-text">处理中…</strong>
+    <span class="hint">正在准备，请稍候</span>
+  </div>
+</div>
+
+<!-- 轻提示 -->
+<div class="toast-host" id="toastHost" role="status" aria-live="polite"></div>
+
+<!-- ============================ 脚本（全部本地，离线可用） ============================ -->
+<script src="js/data.js?v=3"></script>
+<script src="js/render.js?v=3"></script>
+<script src="js/main.js?v=3"></script>
+<script src="js/editor.js?v=3"></script>
+<script src="js/settings.js?v=3"></script>
+<script src="js/export.js?v=3"></script>
+</body>
+</html>
