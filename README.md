@@ -1,5 +1,12 @@
 # 自介条生成器 · Profile Card Generator
 
+<p>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2f7d32.svg"></a>
+  <img alt="Vanilla JS" src="https://img.shields.io/badge/vanilla-JS-f7df1e.svg">
+  <img alt="No build" src="https://img.shields.io/badge/build-none-4c8bf5.svg">
+  <img alt="Offline" src="https://img.shields.io/badge/offline-ready-6c5ce7.svg">
+</p>
+
 > ### ⚠️ 本项目由 AI 生成
 > 全部代码（HTML / CSS / JavaScript / 文档）均由 AI 编写，已通过语法检查与 DOM 级自动化测试，
 > 但请在使用前自行评估。欢迎自由修改、二次分发。

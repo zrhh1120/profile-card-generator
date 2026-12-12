@@ -1,0 +1,22 @@
+# 依赖与构建产物（本项目零依赖、零构建，正常不会有这些）
+node_modules/
+dist/
+build/
+
+# 系统 / 编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+*.tmp
+
+# 注意：vendor/ 目录是离线运行必需的第三方库，必须提交，不要忽略。
